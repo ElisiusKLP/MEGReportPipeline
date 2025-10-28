@@ -9,3 +9,7 @@ __pycache__/
 
 # Ignore data or logs (folders)
 exports/
+exports_lh-v2/
+
+# individual files
+git_config.sh

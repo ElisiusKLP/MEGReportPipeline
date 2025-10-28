@@ -3,8 +3,7 @@ import seaborn as sns
 
 def plot_accuracy(
     stcs_times,
-    scores_list,
-    title
+    scores_list
 ):
     plt.figure()
     plt.plot(stcs_times, scores_list)
@@ -12,4 +11,6 @@ def plot_accuracy(
     plt.xlabel('Time (s)')
     plt.ylabel('Proportion correctly classif')
     plt.show()
+
+    return plt
 

@@ -6,16 +6,23 @@ from src.pipeline import Pipeline
 
 class BatchProcessor:
     def __init__(
+        self,
         sub_id_list: list[str],
-        output_dir: str | Path
+        output_dir: str | Path,
+        with_checkpoints: bool = False
     ):
         self.sub_id_list = sub_id_list
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
+        self.with_checkpoints = with_checkpoints
         # placeholders
         self.X_all = []
         self.y_all = []
         self.subjects = []
+
+    def run(self):
+        """Runs all participants in one loop"""
+        self._loop_participants()
     
     def _loop_participants(
         self
@@ -54,9 +61,8 @@ class BatchProcessor:
             src_path = f"{freesurfer}/{sub_id}/bem/{sub_id}-oct-6-src.fif"
             bem_path = f"{freesurfer}/{sub_id}/bem/{sub_id}-5120-bem-sol.fif"
             label_path = [
-
+                f"{freesurfer}/{sub_id}/label/lh.V2_exvivo.label",
             ]
-            roi_analysis = False
 
             pipe = Pipeline(
                 raw_path=raw_path,
@@ -68,18 +74,9 @@ class BatchProcessor:
                 subjects_dir_key=sub_id,
                 subject_id=sub_id,
                 label_path=label_path,
+                output_dir=self.output_dir,
+                classification_mode=self.
             )
-            pipe.run()
-
-            X = pipe.X
-            y = pipe.y
-
-            # Store in memory (optional)
-            self.X_all.append(X)
-            self.y_all.append(y)
-            self.subjects.append(sub_id)
-
-            # Save to disk for later use
-            out_path = self.output_dir / f"{sub_id}_features.npz"
-            np.savez_compressed(out_path, X=X, y=y, subject=sub_id)
-            print(f"Saved: {out_path}")
+            pipe.run(
+                with_checkpoints=self.with_checkpoints
+            )

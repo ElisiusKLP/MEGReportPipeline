@@ -53,6 +53,7 @@ class Pipeline:
         self.label_Xs = {}
         self.label_ys = {}
         self.results = {}
+        self.n_samples = 0
 
     def run(self,
             with_checkpoints: bool = False):
@@ -60,7 +61,7 @@ class Pipeline:
         if with_checkpoints:
             # load available data from output_dir
             self.load()
-            if not self.cleaned_raw or not self.epochs or not self.evokeds or not self.stcs:
+            if self.cleaned_raw is None or self.epochs is None or self.evokeds is None or self.stcs is None:
                 self.preprocess()
                 self.save(
                     items=["raw", "epochs", "evokeds", "stcs"]
@@ -68,8 +69,9 @@ class Pipeline:
             else:
                 print("skipped preprocess step")
             
+            vprint(f"self.label_path {self.label_path}")
             if self.label_path:
-                if not self.label_stcs or not self.label_names or not self.label_Xs or not self.label_ys or not self.n_samples:
+                if self.label_stcs is None or self.label_names is None or self.label_Xs is None or self.label_ys is None or self.n_samples==0:
                     self.analyse()
                     self.save(
                         items=["label_stcs", "label_features"]
@@ -77,11 +79,12 @@ class Pipeline:
                 else:
                     print("skipped analysis step")
             else:
-                if not self.X or not self.y or not self.n_samples:
+                if self.X is None or self.y is None or self.n_samples==0:
                     self.analyse()
                     self.save(
                         items=["stcs", "features"]
                     )
+                else:
                     print("skipped analysis step")
 
             if not self.results:
@@ -94,13 +97,28 @@ class Pipeline:
             
         else:
             self.preprocess()
+            self.save(
+                    items=["raw", "epochs", "evokeds", "stcs"]
+                )
             self.analyse()
+            self.save(
+                        items=["label_stcs", "label_features"]
+                    )
             self.classification(mode=self.classification_mode)
-
+            self.save(
+                    items=["results"]
+                )
         return self.results
 
     def preprocess(self):
         """Clean raw, epoch, and source reconstruct"""
+        # clear class memory
+        self.cleaned_raw = None
+        self.epochs = None
+        self.evokeds = None
+        self.stcs = None
+        
+        # init preprocess step
         self.cleaned_raw = clean(self.raw_path)
         self.epochs, self.evokeds = events_epoch_evoke(
             self.cleaned_raw,
@@ -117,6 +135,9 @@ class Pipeline:
 
     def analyse(self):
         """Perform ROI extraction and classification"""
+        print(f"analys() function starts")
+        vprint(f"label_path {self.label_path}")
+        
         if self.label_path:
             for i, label_str in enumerate(self.label_path):
                 # extract ROI stc and get label name
@@ -133,6 +154,8 @@ class Pipeline:
                 # extract features for this ROI
                 X, y, n_samples = extract_features(self.epochs, label_stc)
 
+                vprint(f"X for label {label_name} is {X}")
+                vprint(f"y for label {label_name} is {y}")
                 # store X and y keyed by label_name
                 self.label_Xs[label_name] = X
                 self.label_ys[label_name] = y
@@ -171,11 +194,15 @@ class Pipeline:
         elif mode == "combined":
             import numpy as np
             # combine all Xs along the feature axis (axis=1)
-            X_combined = np.concatenate(list(self.label_Xs.values()), axis=1)
-            # y is assumed identical for all ROIs
-            y_combined = list(self.label_ys.values())[0]
-
-            logreg_res = logistic_regression(X_combined, y_combined, self.n_samples)
+            vprint(f"self.label_Xs {self.label_Xs}")
+            if self.label_Xs and self.label_ys:
+                X_combined = np.concatenate(list(self.label_Xs.values()), axis=1)
+                # y is assumed identical for all ROIs
+                y_combined = list(self.label_ys.values())[0]
+                logreg_res = logistic_regression(X_combined, y_combined, self.n_samples)
+            else:
+                logreg_res = logistic_regression(self.X, self.y, self.n_samples)
+            
             self.results["combined"] = logreg_res
 
         else:
@@ -549,7 +576,7 @@ def events_epoch_evoke(
     event_id_dict
 ):
 
-    min_duration = 1 / raw.info['sfreq']  # ignore events shorter than 1 sample
+    min_duration = 2 / raw.info['sfreq']  # ignore events shorter than 1 sample
 
     events = mne.find_events(raw, min_duration=min_duration)
 
@@ -558,6 +585,9 @@ def events_epoch_evoke(
     # creating new events
 
     new_events = mod_events(events)
+
+    # include a check which checks the event_id_dict occurence in the event
+
 
     # epoch the data
     epochs = mne.Epochs(
@@ -575,6 +605,37 @@ def events_epoch_evoke(
         evokeds.append(epochs[event].average())
 
     return epochs, evokeds
+
+def check_event_id_dict(events, event_id_dict):
+    """
+    Check which event IDs in event_id_dict exist in events[:, 2], 
+    and return a filtered event_id_dict.
+
+    Parameters
+    ----------
+    events : np.ndarray
+        Array of shape (n_events, 3), where column 2 contains event IDs.
+    event_id_dict : dict
+        Mapping of event names to integer IDs.
+
+    Returns:
+        filtered_event_id_dict : dict
+            Event ID dict containing only keys whose values were found in events[:, 2].
+        any_found : bool
+            True if at least one event ID was found in events[:, 2], False otherwise.
+    """
+    # Extract the third column (index 2) and convert to a set for fast lookup
+    event_ids_in_events = set(events[:, 2])
+
+    # Filter the event_id_dict
+    filtered_event_id_dict = {
+        key: val for key, val in event_id_dict.items() if val in event_ids_in_events
+    }
+
+    # Check if at least one event ID was found
+    any_found = len(filtered_event_id_dict) > 0
+
+    return filtered_event_id_dict, any_found
 
 def source_reconstruction(
     evokeds,
@@ -639,27 +700,35 @@ def extract_roi(
 
     return label_stcs, label.name
 
-def extract_features(
-    epochs,
-    stcs
-):
-    """
-    Perform logistic regression on the stcs
-    """
-    y = epochs.events[:, 2] # the codes for the visual events
+def extract_features(epochs, stcs):
+    y = epochs.events[:, 2]
 
-    n_events = len(y) ## how many repetitions
-    n_samples = stcs[0].data.shape[1] # how many time points
+    n_events = len(y)
+    n_samples = stcs[0].data.shape[1]
+    n_label_vertices = stcs[0].data.shape[0]
+
     vprint(f"n_sample {n_samples}")
-    n_label_vertices = stcs[0].data.shape[0]  # how many source positions
+    vprint(f"n_label_vertices {n_label_vertices}")
+    vprint(f"n_events {n_events}")
 
     X = np.zeros(shape=(n_events, n_label_vertices, n_samples))
 
-    ## assign data to X
+    vprint("assign data to X")
+
     for event_index in range(n_events):
-        X[event_index, :, :] = stcs[event_index].data
-    
+        vprint(f"event_index {event_index}")
+        stc_data = stcs[event_index].data.copy()  # <-- crucial fix
+        print(
+        f"[{event_index}] stc_data.shape={stc_data.shape}, "
+        f"X slice shape={(X[event_index].shape)}, "
+        f"type={type(stc_data)}, dtype={stc_data.dtype}"
+        )
+        X[event_index, :, :] = stc_data
+
+    vprint("assigned all data")
+
     return X, y, n_samples
+
 
 def logistic_regression(
     X,
@@ -725,6 +794,7 @@ def mod_events(
 
     vprint(f"Modded events 0:12")
     vprint(f"{events_mod[0:12]}")
+    
 
     return events_mod
 
