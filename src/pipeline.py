@@ -184,13 +184,16 @@ class Pipeline:
         """
 
         if mode == "individual":
+            if "individual" not in self.results:
+                self.results["individual"] = {}
+            
             for label_name in self.label_Xs:
                 X = self.label_Xs[label_name]
                 y = self.label_ys[label_name]
 
                 logreg_res = logistic_regression(X, y, self.n_samples)
                 self.results["individual"][label_name] = logreg_res
-
+                
         elif mode == "combined":
             import numpy as np
             # combine all Xs along the feature axis (axis=1)
