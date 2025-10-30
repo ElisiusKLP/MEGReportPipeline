@@ -10,6 +10,9 @@ __pycache__/
 # Ignore data or logs (folders)
 exports/
 exports_lh-v2/
+exports_3areas/
+notebooks_report/output/
 
 # individual files
 git_config.sh
+notebooks_report/output.zip
